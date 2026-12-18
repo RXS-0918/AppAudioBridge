@@ -25,13 +25,22 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      - name: Prepare Android SDK packages
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "SDK=$SDK"
+          SDKM="$(command -v sdkmanager || true)"
+          if [ -z "$SDKM" ] && [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "sdkmanager=$SDKM"
+          ls "$SDK/platforms" "$SDK/build-tools" || true
+          if [ -n "$SDKM" ]; then
+            yes | "$SDKM" --licenses >/dev/null || true
+            "$SDKM" "platforms;android-34" "build-tools;34.0.0" || true
+          fi
+          test -f "$SDK/platforms/android-34/android.jar"
+          test -x "$SDK/build-tools/34.0.0/aapt2"
 
       - name: Restore CI signing key
         uses: actions/cache@v4
@@ -46,7 +55,7 @@ jobs:
           KEY_ALIAS: bridge
         run: |
           chmod +x build.sh
-          JDK="$JAVA_HOME" ANDROID_SDK="$ANDROID_HOME" bash build.sh
+          JDK="$JAVA_HOME" ANDROID_SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}" bash build.sh
 
       - name: Prepare artifact
         id: prep

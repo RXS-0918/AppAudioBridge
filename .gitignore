@@ -1,0 +1,20 @@
+# 本地构建产物
+/out/
+*.apk
+*.apk.idsig
+*.zip
+
+# 签名密钥与密码（绝对不要提交！）
+/signing/
+*.jks
+*.keystore
+local.properties
+
+# 编辑器/系统文件
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# 首次构建自动下载的依赖 jar
+/app/libs/

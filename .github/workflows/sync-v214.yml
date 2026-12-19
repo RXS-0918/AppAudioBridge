@@ -1,4 +1,4 @@
-name: Sync v2.14 files
+name: Sync v2.15 files
 
 on:
   push:
@@ -18,20 +18,18 @@ jobs:
       - name: Download and verify files
         run: |
           set -e
-          curl -fsSL https://paste.rs/lw5Ku -o app/src/com/doubao/audiobridge/AudioBridgeService.java
-          curl -fsSL https://paste.rs/YUNqp -o app/src/com/doubao/audiobridge/InjectMain.java
-          curl -fsSL https://paste.rs/WHOgj -o app/AndroidManifest.xml
-          curl -fsSL https://paste.rs/0pIMV -o README.md
-          echo 'c259894bdeb9e9226b39a4b9e2f43f433e821b9a8dec1e2de9718c134b70cc64  app/src/com/doubao/audiobridge/AudioBridgeService.java' | sha256sum -c -
-          echo '0a72e688323bf953b3c6b973fb7ca86c4e866b843858e2ff661fbfc97e556ed1  app/src/com/doubao/audiobridge/InjectMain.java' | sha256sum -c -
-          echo '753a9de72cc121fdd55535afd89aff56b8846bc8c1c4770a1abdb7eb4fb25663  app/AndroidManifest.xml' | sha256sum -c -
-          echo 'c18efba89a266fc7f5723c9ab6138cdf9965fe56358a306ed9d7076f2659b869  README.md' | sha256sum -c -
+          curl -fsSL https://paste.rs/isZdW -o app/src/com/doubao/audiobridge/AudioBridgeService.java
+          curl -fsSL https://paste.rs/Edw4o -o app/AndroidManifest.xml
+          curl -fsSL https://paste.rs/evmsZ -o README.md
+          echo 'e5120845be96dd370d27b99d89a65d5e33131fc819b5de213721e3984cd9567e  app/src/com/doubao/audiobridge/AudioBridgeService.java' | sha256sum -c -
+          echo 'd02f27030bf03fa1fe0ed0282e5c07464da5ff849a11ada11ae89a922f0690e5  app/AndroidManifest.xml' | sha256sum -c -
+          echo '418f3018ab776973e344f541ab83b6d53407e76f5e4817b0872616d9c7a0bd11  README.md' | sha256sum -c -
       - name: Commit source update
         run: |
           set -e
           git config user.name 'RXS-0918'
           git config user.email '3261098109@qq.com'
-          git add app/src/com/doubao/audiobridge/AudioBridgeService.java app/src/com/doubao/audiobridge/InjectMain.java app/AndroidManifest.xml README.md
+          git add app/src/com/doubao/audiobridge/AudioBridgeService.java app/AndroidManifest.xml README.md
           git diff --cached --stat
-          git commit -m 'fix: stream local audio file over stdin in Shizuku mode (v2.14)'
+          git commit -m 'fix: restart audio file from start on every recording in Shizuku mode (v2.15)'
           git push origin main

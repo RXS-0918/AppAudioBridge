@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   sync:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'chore: temporary sync workflow for v2.14'
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'temporary sync workflow')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

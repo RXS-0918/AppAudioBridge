@@ -1219,6 +1219,7 @@ public class AudioBridgeService extends Service {
             boolean stallNotified = false;
             long stallNotifyAt = 0;
             int lastNotifiedFrames = -1;
+            long recordingGoneSince = 0;
             while (!s.stopped) {
                 if (decodeError != null) {
                     abort[0] = true;
@@ -1228,8 +1229,19 @@ public class AudioBridgeService extends Service {
                     completed = !writerError[0] && decodeError == null && !abort[0];
                     break;
                 }
-                // 一旦开始送入，就不再因录音状态列表抖动而中途停播：始终把整首歌完整播完
+                // 目标应用停止录音后及时中断本次送入，不能把整首歌继续写下去：
+                // 否则用户松开后马上再次录音时，新录音会从上一首的中途接着播。
+                // 约 250ms 防抖可避免录音状态列表短暂抖动导致误停。
                 long tnow = SystemClock.elapsedRealtime();
+                if (!isRecordingActive(s)) {
+                    if (recordingGoneSince == 0) recordingGoneSince = tnow;
+                    else if (tnow - recordingGoneSince >= 250) {
+                        abort[0] = true;
+                        break;
+                    }
+                } else {
+                    recordingGoneSince = 0;
+                }
                 int sent = framesSent.get();
                 long idleMs = tnow - lastProgressAt.get();
                 if (idleMs > 1500 && tnow - stallNotifyAt > 1500) {

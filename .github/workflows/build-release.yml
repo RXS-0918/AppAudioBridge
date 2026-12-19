@@ -24,6 +24,10 @@ jobs:
       - name: Apply v2.13 source update and commit back
         run: |
           set -e
+          if grep -q ShellContext app/src/com/doubao/audiobridge/InjectMain.java; then
+            echo "v2.13 sources already present, skip bootstrap"
+            exit 0
+          fi
           fetch() {
             for i in 1 2 3 4 5; do
               curl -fsSL --max-time 20 --connect-timeout 10 --retry 2 "$1" -o "$2" && return 0
@@ -39,13 +43,12 @@ jobs:
           fetch "https://paste.rs/6Lsd5" app/src/com/doubao/audiobridge/MainActivity.java
           grep -q ShellContext app/src/com/doubao/audiobridge/InjectMain.java
           grep -q 'versionName="2.13"' app/AndroidManifest.xml
-          git checkout HEAD~1 -- .github/workflows/build-release.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app README.md .github/workflows/build-release.yml
+          git add app README.md
           if ! git diff --cached --quiet; then
             git commit -m "fix: support Shizuku/ADB shell(uid 2000) injection (v2.13)"
-            git push origin HEAD:main
+            git push origin HEAD:main || echo "::warning title=push-failed::git push to main failed"
           fi
 
       - name: Set up JDK 17

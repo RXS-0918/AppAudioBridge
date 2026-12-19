@@ -15,7 +15,7 @@
   - 本地音频文件：选择 mp3 / m4a / flac / wav / ogg 等常见格式，预解码为 48 kHz 立体声 PCM16。
 - **两种执行通道**
   - **Root**：通过 `su` 启动高权限 `app_process` 助手（`InjectMain` / `CaptureMain`）；
-  - **Shizuku (ADB)**：内嵌 Shizuku API 13.1.5 启动同一套助手。若 Shizuku 以 Root 身份运行（如 Stellar 的 Root 兼容层），同样可以完整注入；纯 Shell uid 2000 受系统 `MODIFY_AUDIO_ROUTING` 权限限制时请改用 Root。
+  - **Shizuku (ADB)**：内嵌 Shizuku API 13.1.5 启动同一套助手，纯无线调试/ADB 的 Shell uid 2000 也可注入。助手会把 Context 伪装成 `com.android.shell`（与 uid 2000 对齐），并在部分 ROM 上使用 `AudioTrack.Builder` / AudioRecord `native_setup` 兜底，兼容 vivo/OriginOS 等对 shell 进程有限制的系统。若个别 ROM 的 shell 确实没有 `MODIFY_AUDIO_ROUTING` 权限，会回退提示使用 Root。
 - **文件替换增强**
   - 检测目标应用开始录音后约 **0.07 秒** 自动开始送入，每次录音固定从第 0 帧开始；
   - 整首播完自动 **震动 + Toast 提示**“可以松开录音了”；
@@ -74,13 +74,14 @@ KEY_PASSWORD=your-key-pass \
 app/
   AndroidManifest.xml
   res/                       原生 UI 资源
+  libs/                      内嵌 Shizuku API 13.1.5、androidx annotation
   src/com/doubao/audiobridge/
     MainActivity.java        主界面（来源/通道/文件选择/诊断日志）
     AudioBridgeService.java  前台服务、会话管理、预解码缓存、通知状态
     InjectMain.java          AudioPolicy 注入助手（自主 PCM 播放 + 录音检测 + 提示 + 诊断）
     CaptureMain.java         AudioPolicy 应用播放回环采集助手
     PcmConverter.java        48 kHz 双声道 PCM16 重采样（队列/直写缓存两种模式）
-build.sh                     一键构建脚本（自动下载依赖：aapt2 → javac → d8 → zipalign → apksigner）
+build.sh                     一键构建脚本（aapt2 → javac → d8 → zipalign → apksigner）
 LICENSE                      GPL-3.0
 ```
 
@@ -89,7 +90,8 @@ LICENSE                      GPL-3.0
 ## ⚠️ 已知限制
 
 - 仅支持 Android 10 及以上；
-- 纯 ADB / Shell（uid 2000）身份可能缺少 `MODIFY_AUDIO_ROUTING`，创建注入轨会报 `Injection AudioTrack is unavailable`，此时请使用 Root 通道或 Root 模式下的 Shizuku（如 Stellar Root 启动）；
+- 极少数 ROM（如部分华为 Android 12、部分小米 Android 11）的 Shell 本身没有 `MODIFY_AUDIO_ROUTING`，纯 ADB 注入会被系统拒绝，此时请使用 Root 通道或 Root 模式下的 Shizuku；
+- 各厂商 ROM 对 Shell 进程的音频构造限制不同，v2.13 已加入与 MicMask 同款的 Shell 身份伪装、AudioTrack 手动轨道和 AudioRecord `native_setup` 兜底；若仍失败，请把首页诊断日志或报错发出来继续适配；
 - 部分厂商系统（如 vivo / iQOO OriginOS）后台管理较激进，建议同时允许本应用后台高耗电、自启动，并在最近任务锁定；本应用已通过独立助手进程 + 迁移 cgroup 尽量缓解；
 - 仅支持单个音频文件缓存（换文件会重新解码并覆盖缓存）。
 
@@ -104,6 +106,10 @@ LICENSE                      GPL-3.0
 - `InjectMain.java` 参考 `AudioPolicyMain.java`
 
 内嵌 [Shizuku API](https://github.com/RikkaApps/Shizuku-API)（Apache-2.0）与 androidx annotation（Apache-2.0）。
+
+Shell(uid 2000) 注入兼容、`com.android.shell` Context 伪装、AudioTrack 手动轨道及 AudioRecord `native_setup` 兜底思路参考 **[MicMask](https://github.com/Taocrypt/MicMask)**（GPL-3.0）。
+
+**v2.13 更新**：修复纯 Shizuku/ADB（uid 2000）注入，不再强制要求 Root；Root 通道保持原有逻辑。
 
 按 GPL-3.0 要求，本项目以 **GNU General Public License v3.0** 发布，完整源码随仓库提供，许可全文见 [LICENSE](LICENSE)。
 

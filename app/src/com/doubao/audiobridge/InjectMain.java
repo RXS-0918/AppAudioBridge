@@ -4,7 +4,10 @@
  * Copyright (C) GlassMic contributors
  * License: GNU General Public License v3.0 (see LICENSE).
  *
- * Root app_process entry point that injects PCM into every recorder of the target UID
+ * Shell(uid 2000) compatibility (com.android.shell Context + AudioTrack.Builder fallback)
+ * adapted from MicMask (https://github.com/Taocrypt/MicMask), GPL-3.0.
+ *
+ * Root/Shell app_process entry point that injects PCM into every recorder of the target UID
  * through an AudioPolicy injector mix. PCM FIFO protocol: big-endian int64 discontinuity
  * epoch, int32 length, PCM16 LE stereo 48 kHz.
  *
@@ -12,11 +15,15 @@
  */
 package com.doubao.audiobridge;
 
+import android.content.AttributionSource;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecordingConfiguration;
 import android.media.AudioTrack;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
@@ -34,6 +41,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import android.widget.Toast;
@@ -41,6 +49,8 @@ import android.widget.Toast;
 public final class InjectMain {
     private static volatile long lastHeartbeat = SystemClock.elapsedRealtime();
     private static volatile Context context;
+    private static volatile Context policyContext;
+    private static volatile String lastTrackError = "";
     private static volatile Class<?> policyClass;
     private static volatile Object policy;
     private static volatile AudioTrack track;
@@ -77,9 +87,11 @@ public final class InjectMain {
         for (int i = 0; i < args.length; i++) argDump.append(" [").append(i).append("]=").append(args[i]);
         diag("ARGS pcmMode=" + pcmMode + " pcmIdx=" + pcmIdx + " stdio=" + stdio + " appPid=" + appPid
                 + " argc=" + args.length + argDump);
-        if ((!pcmMode && args.length != 2) || (pcmMode && pcmIdx + 1 >= args.length) || (!stdio && !pcmMode && Process.myUid() != 0) || (pcmMode && Process.myUid() != 0)) {
+        if ((!pcmMode && args.length != 2) || (pcmMode && pcmIdx + 1 >= args.length)
+                || (!stdio && !pcmMode && Process.myUid() != 0)
+                || (pcmMode && Process.myUid() != 0 && Process.myUid() != 2000)) {
             diag("ARG_CHECK_FAILED uid=" + Process.myUid());
-            System.err.println("ERROR Root access and target UID are required");
+            System.err.println("ERROR Root/Shell access and target UID are required");
             System.err.flush();
             System.exit(1);
         }
@@ -140,6 +152,7 @@ public final class InjectMain {
             Class<?> activityThread = Class.forName("android.app.ActivityThread");
             Object thread = activityThread.getMethod("systemMain").invoke(null);
             context = (Context) activityThread.getMethod("getSystemContext").invoke(thread);
+            initPolicyContext();
             register(uid);
             if (stdio) {
                 System.err.println("READY");
@@ -200,6 +213,110 @@ public final class InjectMain {
         return uid;
     }
 
+    /**
+     * Shell(uid 2000) 运行时，系统音频服务会按 Context 的包名/attribution 校验调用身份。
+     * 直接使用 getSystemContext() 得到的是 "android" 包上下文，在 vivo/OriginOS 等 ROM 上
+     * 会导致 AudioPolicy / AudioTrack 创建失败。这里和 MicMask 一样，把包名伪装成
+     * com.android.shell，让 uid 2000 与 com.android.shell 的归属一致；Root 通道保持原样。
+     */
+    private static void initPolicyContext() {
+        Context base = context;
+        if (Process.myUid() == 2000) {
+            try {
+                Context pkg = base.createPackageContext("com.doubao.audiobridge", Context.CONTEXT_IGNORE_SECURITY);
+                if (pkg != null) {
+                    base = pkg;
+                    context = pkg;
+                }
+            } catch (Throwable ignored) { }
+            policyContext = new ShellContext(base);
+            diag("SHELL_CONTEXT pkg=" + policyContext.getPackageName() + " opPkg=" + policyContext.getOpPackageName());
+        } else {
+            policyContext = base;
+        }
+    }
+
+    private static final class ShellContext extends ContextWrapper {
+        ShellContext(Context base) { super(base); }
+        @Override public String getPackageName() { return "com.android.shell"; }
+        @Override public String getOpPackageName() { return "com.android.shell"; }
+        @Override public Context getApplicationContext() { return this; }
+        @Override public AttributionSource getAttributionSource() {
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    return new AttributionSource.Builder(Process.myUid())
+                            .setPackageName("com.android.shell").build();
+                } catch (Throwable ignored) { }
+            }
+            return super.getAttributionSource();
+        }
+    }
+
+    private static AudioManager getAudioManager() {
+        if (Process.myUid() == 2000) {
+            // 用伪装成 com.android.shell 的 Context 直接构造 AudioManager，
+            // 避免 getSystemService 返回的 AudioManager 仍带着 App 包名去和 uid 2000 对不上。
+            try {
+                java.lang.reflect.Constructor<AudioManager> ctor =
+                        AudioManager.class.getDeclaredConstructor(Context.class);
+                ctor.setAccessible(true);
+                return ctor.newInstance(policyContext);
+            } catch (Throwable ignored) { }
+        }
+        return (AudioManager) policyContext.getSystemService(Context.AUDIO_SERVICE);
+    }
+
+    private static int registerPolicy(AudioManager am, Object candidate) throws Exception {
+        if (Process.myUid() == 2000) {
+            // shell 身份用实例方法注册，和 MicMask 的做法一致
+            try {
+                return (Integer) AudioManager.class.getMethod("registerAudioPolicy", policyClass)
+                        .invoke(am, candidate);
+            } catch (NoSuchMethodException olderAndroid) {
+                // fall through to static method
+            }
+        }
+        try {
+            Method method = AudioManager.class.getDeclaredMethod("registerAudioPolicyStatic", policyClass);
+            method.setAccessible(true);
+            return (Integer) method.invoke(null, candidate);
+        } catch (NoSuchMethodException olderAndroid) {
+            return (Integer) AudioManager.class.getMethod("registerAudioPolicy", policyClass)
+                    .invoke(am, candidate);
+        }
+    }
+
+    private static void unregisterPolicy(AudioManager am, Object candidate) {
+        if (candidate == null) return;
+        try {
+            AudioManager.class.getMethod("unregisterAudioPolicy", policyClass).invoke(am, candidate);
+            return;
+        } catch (Throwable ignored) { }
+        try {
+            Method method = AudioManager.class.getDeclaredMethod("unregisterAudioPolicyStatic", policyClass);
+            method.setAccessible(true);
+            method.invoke(null, candidate);
+            return;
+        } catch (Throwable ignored) { }
+        try {
+            Method method = AudioManager.class.getDeclaredMethod("unregisterAudioPolicyAsyncStatic", policyClass);
+            method.setAccessible(true);
+            method.invoke(null, candidate);
+        } catch (Throwable ignored) { }
+    }
+
+    private static String routingPermissionText() {
+        try {
+            boolean granted = context.checkPermission(
+                    "android.permission.MODIFY_AUDIO_ROUTING",
+                    android.os.Process.myPid(), android.os.Process.myUid())
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            return granted ? "已授予" : "未授予";
+        } catch (Throwable ignored) {
+            return "未知";
+        }
+    }
+
     private static void register(int uid) throws Exception {
         Class<?> ruleClass = Class.forName("android.media.audiopolicy.AudioMixingRule");
         Class<?> ruleBuilderClass = Class.forName("android.media.audiopolicy.AudioMixingRule$Builder");
@@ -226,46 +343,144 @@ public final class InjectMain {
         mixBuilderClass.getMethod("setRouteFlags", int.class).invoke(mixBuilder,
                 constant(mixClass, "ROUTE_FLAG_LOOP_BACK"));
         Object mix = mixBuilderClass.getMethod("build").invoke(mixBuilder);
-        Object builder = builderClass.getConstructor(Context.class).newInstance(context);
+        Object builder = builderClass.getConstructor(Context.class).newInstance(policyContext);
         builderClass.getMethod("addMix", mixClass).invoke(builder, mix);
         Object candidate = builderClass.getMethod("build").invoke(builder);
-        int result;
-        try {
-            Method method = AudioManager.class.getDeclaredMethod("registerAudioPolicyStatic", policyClass);
-            method.setAccessible(true);
-            result = (Integer) method.invoke(null, candidate);
-        } catch (NoSuchMethodException olderAndroid) {
-            result = (Integer) AudioManager.class.getMethod("registerAudioPolicy", policyClass)
-                    .invoke(context.getSystemService(Context.AUDIO_SERVICE), candidate);
-        }
+        AudioManager am = getAudioManager();
+        int result = registerPolicy(am, candidate);
         if (result != 0) throw new IllegalStateException("AudioPolicy registration failed: " + result);
         policy = candidate;
-        track = (AudioTrack) policyClass.getMethod("createAudioTrackSource", mixClass).invoke(policy, mix);
-        if (track == null || track.getState() != AudioTrack.STATE_INITIALIZED) {
-            String perm = "未知";
-            try {
-                boolean granted = context.checkPermission(
-                        "android.permission.MODIFY_AUDIO_ROUTING",
-                        android.os.Process.myPid(), android.os.Process.myUid())
-                        == android.content.pm.PackageManager.PERMISSION_GRANTED;
-                perm = granted ? "已授予" : "未授予";
-            } catch (Throwable ignored) { }
-            throw new IllegalStateException("注入失败：当前身份(uid=" + android.os.Process.myUid()
-                    + ") 无法创建注入 AudioTrack，MODIFY_AUDIO_ROUTING " + perm
-                    + "。ADB/Shizuku(Shell) 身份被系统限制，请改用 Root 通道；若用 Stellar，可在 Stellar 里用「Root 启动」或开启提权后再试");
-        }
-        if (track.getChannelCount() != 2 || track.getSampleRate() != 48000) {
-            throw new IllegalStateException("Unexpected injection format " + track.getSampleRate()
-                    + "Hz x" + track.getChannelCount());
-        }
         try {
-            int cap = track.getBufferCapacityInFrames();
-            int want = 9600; // ~200 ms：短暂卡顿后仍有余量继续发声
-            if (cap > 0 && cap < want) want = cap;
-            int got = track.setBufferSizeInFrames(want);
-            diag("TRACK bufFrames=" + got + " cap=" + cap);
-        } catch (Throwable ignored) { }
-        track.play();
+            track = createInjectTrack(candidate, mix);
+            if (track.getChannelCount() != 2 || track.getSampleRate() != 48000) {
+                throw new IllegalStateException("Unexpected injection format " + track.getSampleRate()
+                        + "Hz x" + track.getChannelCount());
+            }
+            try {
+                int cap = track.getBufferCapacityInFrames();
+                int want = 9600; // ~200 ms：短暂卡顿后仍有余量继续发声
+                if (cap > 0 && cap < want) want = cap;
+                int got = track.setBufferSizeInFrames(want);
+                diag("TRACK bufFrames=" + got + " cap=" + cap);
+            } catch (Throwable ignored) { }
+            diag("TRACK_READY rate=" + track.getSampleRate() + " ch=" + track.getChannelCount());
+            track.play();
+        } catch (Throwable error) {
+            AudioTrack badTrack = track;
+            track = null;
+            if (badTrack != null) {
+                try { badTrack.release(); } catch (Throwable ignored) { }
+            }
+            policy = null;
+            unregisterPolicy(am, candidate);
+            Throwable cause = error;
+            while (cause instanceof InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
+            String detail = lastTrackError.length() > 0 ? lastTrackError : String.valueOf(cause);
+            throw new IllegalStateException("注入失败：当前身份(uid=" + Process.myUid()
+                    + ") 无法创建注入 AudioTrack（" + detail + "；MODIFY_AUDIO_ROUTING "
+                    + routingPermissionText() + "）", cause);
+        }
+    }
+
+    private static AudioTrack createInjectTrack(Object candidate, Object mix) throws Exception {
+        lastTrackError = "";
+        ArrayList<String> ways = new ArrayList<String>();
+        boolean manualOk = Build.VERSION.SDK_INT >= 34;
+        if (Build.VERSION.SDK_INT >= 37) {
+            if (manualOk) { ways.add("manual-LL"); ways.add("manual-NO"); }
+            ways.add("src");
+        } else {
+            ways.add("src");
+            if (manualOk) { ways.add("manual-LL"); ways.add("manual-NO"); }
+        }
+        StringBuilder errors = new StringBuilder();
+        for (int i = 0; i < ways.size(); i++) {
+            String way = ways.get(i);
+            AudioTrack t = null;
+            try {
+                if ("src".equals(way)) {
+                    Class<?> mixClass = Class.forName("android.media.audiopolicy.AudioMix");
+                    t = (AudioTrack) policyClass.getMethod("createAudioTrackSource", mixClass)
+                            .invoke(candidate, mix);
+                } else {
+                    t = manualTrack(mix, "manual-LL".equals(way));
+                }
+                if (t != null && t.getState() == AudioTrack.STATE_INITIALIZED) {
+                    diag("TRACK_WAY " + way);
+                    lastTrackError = "";
+                    return t;
+                }
+                if (errors.length() > 0) errors.append("；");
+                errors.append(way).append(": ").append(t == null ? "null" : ("state=" + t.getState()));
+                if (t != null) {
+                    try { t.release(); } catch (Throwable ignored) { }
+                }
+            } catch (Throwable e) {
+                Throwable cause = e;
+                while (cause instanceof InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
+                if (errors.length() > 0) errors.append("；");
+                errors.append(way).append(": ").append(cause);
+                if (t != null) {
+                    try { t.release(); } catch (Throwable ignored) { }
+                }
+            }
+        }
+        lastTrackError = errors.toString();
+        throw new IllegalStateException("注入轨道均不可用：" + lastTrackError);
+    }
+
+    /**
+     * 手动创建注入 AudioTrack（思路来自 MicMask Android 14+ 兜底路径）：
+     * 系统 createAudioTrackSource() 内部 new AudioTrack(...) 不带 Context，部分 ROM（如 vivo/OriginOS）
+     * 在 app_process(shell) 里会失败；这里改为 AudioAttributes.USAGE_VIRTUAL_SOURCE + addr=<registration>
+     * 并通过 AudioTrack.Builder.setContext(ShellContext) 创建。
+     */
+    private static AudioTrack manualTrack(Object mix, boolean lowLatency) throws Exception {
+        Context pc = policyContext;
+        Class<?> mixClass = Class.forName("android.media.audiopolicy.AudioMix");
+        String reg = (String) mixClass.getMethod("getRegistration").invoke(mix);
+        if (reg == null || reg.isEmpty()) throw new IllegalStateException("拿不到 mix registration");
+        AudioFormat mf = (AudioFormat) mixClass.getMethod("getFormat").invoke(mix);
+        int ch = mf.getChannelCount() == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
+        AudioFormat tf = new AudioFormat.Builder()
+                .setSampleRate(mf.getSampleRate())
+                .setChannelMask(ch)
+                .setEncoding(mf.getEncoding())
+                .build();
+        int usage;
+        try {
+            usage = constant(AudioAttributes.class, "USAGE_VIRTUAL_SOURCE");
+        } catch (Throwable ignored) {
+            usage = 15;
+        }
+        AudioAttributes.Builder ab = new AudioAttributes.Builder().setUsage(usage);
+        Method addTag = AudioAttributes.Builder.class.getDeclaredMethod("addTag", String.class);
+        addTag.setAccessible(true);
+        addTag.invoke(ab, reg.startsWith("addr=") ? reg : "addr=" + reg);
+        int minBuf = AudioTrack.getMinBufferSize(tf.getSampleRate(), ch, tf.getEncoding());
+        int bps = tf.getEncoding() == AudioFormat.ENCODING_PCM_FLOAT ? 4 : 2;
+        int buf = Math.max(minBuf, tf.getSampleRate() / 100
+                * (ch == AudioFormat.CHANNEL_OUT_MONO ? 1 : 2) * bps * 2);
+        AudioTrack.Builder b = new AudioTrack.Builder()
+                .setAudioAttributes(ab.build())
+                .setAudioFormat(tf)
+                .setBufferSizeInBytes(buf)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(lowLatency
+                        ? AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+                        : AudioTrack.PERFORMANCE_MODE_NONE);
+        try {
+            Method setCtx = AudioTrack.Builder.class.getMethod("setContext", Context.class);
+            setCtx.invoke(b, pc);
+        } catch (NoSuchMethodException ignored) { }
+        AudioTrack t = b.build();
+        if (t == null || t.getState() != AudioTrack.STATE_INITIALIZED) {
+            if (t != null) {
+                try { t.release(); } catch (Throwable ignored) { }
+            }
+            throw new IllegalStateException("AudioTrack 未初始化 state=" + (t == null ? "null" : t.getState()));
+        }
+        return t;
     }
 
     private static void pump(InputStream raw) throws Exception {
@@ -606,19 +821,7 @@ public final class InjectMain {
             Object oldPolicy = policy;
             policy = null;
             if (oldPolicy != null) {
-                boolean ok = false;
-                try {
-                    Method m = AudioManager.class.getDeclaredMethod("unregisterAudioPolicyStatic", policyClass);
-                    m.setAccessible(true);
-                    m.invoke(null, oldPolicy);
-                    ok = true;
-                } catch (Throwable ignored) { }
-                if (!ok) {
-                    try {
-                        AudioManager.class.getMethod("unregisterAudioPolicy", policyClass)
-                                .invoke(context.getSystemService(Context.AUDIO_SERVICE), oldPolicy);
-                    } catch (Throwable ignored) { }
-                }
+                unregisterPolicy(getAudioManager(), oldPolicy);
             }
             register(watchedUid);
             restartTrack();
@@ -771,15 +974,8 @@ public final class InjectMain {
         }
         if (policy != null) {
             try {
-                AudioManager.class.getMethod("unregisterAudioPolicy", policyClass)
-                        .invoke(context.getSystemService(Context.AUDIO_SERVICE), policy);
-            } catch (Throwable error) {
-                try {
-                    Method method = AudioManager.class.getDeclaredMethod("unregisterAudioPolicyAsyncStatic", policyClass);
-                    method.setAccessible(true);
-                    method.invoke(null, policy);
-                } catch (Throwable ignored) { /* Binder death also removes the registered policy. */ }
-            }
+                unregisterPolicy(getAudioManager(), policy);
+            } catch (Throwable ignored) { /* Binder death also removes the registered policy. */ }
         }
     }
 

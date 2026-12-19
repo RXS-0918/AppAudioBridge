@@ -418,7 +418,7 @@ public class AudioBridgeService extends Service {
             String pcmArgs = "";
             if (s.fileMode) {
                 // 与 Root 通道一致：预解码成 PCM 缓存，交给助手进程自主检测录音并播放
-                // （Shizuku 兼容层实际以 uid 0 运行助手时可以正常注入；纯 ADB uid 2000 会被助手拒绝并提示改用 Root）
+                // （助手已兼容纯 ADB Shell uid 2000：伪装 com.android.shell 身份并带轨道兜底）
                 File dir = createRunDir(getFilesDir());
                 s.dir = dir;
                 File pcmFile = prepareOrReusePcmCache(s);

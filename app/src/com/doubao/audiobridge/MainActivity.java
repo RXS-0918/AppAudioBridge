@@ -591,7 +591,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 String log = AudioBridgeService.readLastInjectLog();
-                if (log == null || log.length() == 0) log = "暂无日志。请先以 Root 通道开始一次文件替换。";
+                if (log == null || log.length() == 0) log = "暂无日志。请先以 Root 模式开始一次文件替换（Shell 模式受系统目录权限限制，不在此落盘）。";
                 TextView tv = new TextView(MainActivity.this);
                 tv.setText(log);
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
@@ -1097,7 +1097,7 @@ public class MainActivity extends Activity {
         if (tvChannelHint != null) {
             tvChannelHint.setText(root
                     ? "Root 通道：以 root 身份运行，需要系统已 Root 并授权。"
-                    : "Shizuku（ADB）通道：不需要 Root，需先启动 Shizuku 服务并授权本应用；部分系统可能裁剪 Shell 的音频路由权限。");
+                    : "Shizuku（ADB）通道：不需要 Root，普通无线调试/ADB 启动 Shizuku 并授权本应用即可；若个别系统裁剪了 Shell 的音频路由权限，再切回 Root。");
         }
     }
 

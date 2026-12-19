@@ -415,21 +415,16 @@ public class AudioBridgeService extends Service {
             killStaleHelpersShizuku(service);
 
             final String apk = getApplicationInfo().sourceDir;
-            String pcmArgs = "";
             if (s.fileMode) {
-                // 与 Root 通道一致：预解码成 PCM 缓存，交给助手进程自主检测录音并播放
-                // （助手已兼容纯 ADB Shell uid 2000：伪装 com.android.shell 身份并带轨道兜底）
+                // 文件模式在 Shizuku 通道下由应用进程解码，并通过 stdin 以带 epoch 的 PCM 帧喂给助手。
+                // 不能把应用私有目录里的 .pcm 路径直接交给 uid 2000 的助手读取：/data/user/0/<包名>
+                // 属于应用私有目录，shell uid 会被 DAC/SELinux 拒绝（EACCES），导致文件模式失败。
                 File dir = createRunDir(getFilesDir());
                 s.dir = dir;
-                File pcmFile = prepareOrReusePcmCache(s);
-                if (s.stopped) return;
-                s.pcmPath = pcmFile.getAbsolutePath();
-                pcmArgs = " " + shq(s.pcmPath) + " " + shq(s.fileName);
             }
-            if (s.fileMode && pcmArgs.length() > 0) pcmArgs += " " + android.os.Process.myPid();
             String injCmd = "CLASSPATH=" + shq(apk)
                     + " exec /system/bin/app_process /system/bin com.doubao.audiobridge.InjectMain "
-                    + s.targetUid + " --stdio" + pcmArgs;
+                    + s.targetUid + " --stdio";
             String capCmd = null;
             if (!s.fileMode) {
                 capCmd = "CLASSPATH=" + shq(apk)
@@ -460,8 +455,26 @@ public class AudioBridgeService extends Service {
             monitorProcess(s, s.injProc, false);
             if (!s.fileMode) monitorProcess(s, s.capProc, true);
 
-            if (!s.fileMode) {
-                // 文件模式由助手进程自主检测录音/播放/播完提示，应用切后台被冻结也不影响
+            if (s.fileMode) {
+                // 文件模式：应用进程负责解码本地音频并监视目标录音状态，通过 stdin 把带 epoch 的 PCM 帧
+                // 送给以 uid 2000 运行的 InjectMain（其 stdio pump 直接写注入轨道）。这样助手不需要
+                // 访问应用私有缓存文件，纯 Shizuku/无线调试 ADB 也能正常播放音频文件。
+                Thread bridge = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            if (s.stopped) return;
+                            OutputStream out = s.injProc.getOutputStream();
+                            s.injRawOut = out;
+                            pumpFileToStream(s, out);
+                        } catch (Throwable t) {
+                            if (!s.stopped) failSession(s, "音频文件播放失败：" + shortMessage(t));
+                        }
+                    }
+                }, "bridge-file-stdio");
+                bridge.setDaemon(true);
+                bridge.start();
+            } else {
                 Thread bridge = new Thread(new Runnable() {
                     @Override
                     public void run() {

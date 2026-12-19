@@ -91,7 +91,7 @@ LICENSE                      GPL-3.0
 
 - 仅支持 Android 10 及以上；
 - 极少数 ROM（如部分华为 Android 12、部分小米 Android 11）的 Shell 本身没有 `MODIFY_AUDIO_ROUTING`，纯 ADB 注入会被系统拒绝，此时请使用 Root 通道或 Root 模式下的 Shizuku；
-- 各厂商 ROM 对 Shell 进程的音频构造限制不同，v2.13 已加入与 MicMask 同款的 Shell 身份伪装、AudioTrack 手动轨道和 AudioRecord `native_setup` 兜底；若仍失败，请把首页诊断日志或报错发出来继续适配；
+- 各厂商 ROM 对 Shell 进程的音频构造限制不同，v2.13 已加入与 MicMask 同款的 Shell 身份伪装、AudioTrack 手动轨道和 AudioRecord `native_setup` 兜底；v2.14 修复 Shizuku/ADB 通道下“本地音频文件”模式：改由应用进程解码并通过 stdin PCM 帧传输，避免 shell uid 读取应用私有缓存被拒；若仍失败，请把首页诊断日志或报错发出来继续适配；
 - 部分厂商系统（如 vivo / iQOO OriginOS）后台管理较激进，建议同时允许本应用后台高耗电、自启动，并在最近任务锁定；本应用已通过独立助手进程 + 迁移 cgroup 尽量缓解；
 - 仅支持单个音频文件缓存（换文件会重新解码并覆盖缓存）。
 
@@ -110,6 +110,8 @@ LICENSE                      GPL-3.0
 Shell(uid 2000) 注入兼容、`com.android.shell` Context 伪装、AudioTrack 手动轨道及 AudioRecord `native_setup` 兜底思路参考 **[MicMask](https://github.com/Taocrypt/MicMask)**（GPL-3.0）。
 
 **v2.13 更新**：修复纯 Shizuku/ADB（uid 2000）注入，不再强制要求 Root；Root 通道保持原有逻辑。
+
+**v2.14 更新**：修复 Shizuku/ADB 通道下“本地音频文件”模式无法工作的问题（原实现让 uid 2000 的助手直接读取应用私有目录的 PCM 缓存，被系统权限拒绝）；现改为应用进程解码并流式送入注入端，应用声音与音频文件两种来源均支持纯 ADB。
 
 按 GPL-3.0 要求，本项目以 **GNU General Public License v3.0** 发布，完整源码随仓库提供，许可全文见 [LICENSE](LICENSE)。
 

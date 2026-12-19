@@ -543,7 +543,10 @@ public final class InjectMain {
             @Override
             public void run() {
                 AudioManager am = null;
-                try { am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE); } catch (Throwable ignored) { }
+                try { am = getAudioManager(); } catch (Throwable ignored) { }
+                if (am == null) {
+                    try { am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE); } catch (Throwable ignored) { }
+                }
                 boolean lastAny = false, lastAudible = false;
                 java.lang.reflect.Method uidMethod = null;
                 try {

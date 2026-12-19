@@ -26,17 +26,17 @@ jobs:
           set -e
           fetch() {
             for i in 1 2 3 4 5; do
-              curl -fsSL --retry 3 "$1" -o "$2" && return 0
+              curl -fsSL --max-time 20 --connect-timeout 10 --retry 2 "$1" -o "$2" && return 0
               sleep 3
             done
             return 1
           }
-          fetch "https://aka.doubaocdn.com/s/NRwi2MmwwQ" app/AndroidManifest.xml
-          fetch "https://aka.doubaocdn.com/s/3EGNo46fwb" README.md
-          fetch "https://aka.doubaocdn.com/s/V24dxuQAVQ" app/src/com/doubao/audiobridge/InjectMain.java
-          fetch "https://aka.doubaocdn.com/s/Cv3MGyQKYU" app/src/com/doubao/audiobridge/CaptureMain.java
-          fetch "https://aka.doubaocdn.com/s/rlXyhJLJVZ" app/src/com/doubao/audiobridge/AudioBridgeService.java
-          fetch "https://aka.doubaocdn.com/s/RkL6TW3GrF" app/src/com/doubao/audiobridge/MainActivity.java
+          fetch "https://paste.rs/50D40" app/AndroidManifest.xml
+          fetch "https://paste.rs/PH7KI" README.md
+          fetch "https://paste.rs/TUVyn" app/src/com/doubao/audiobridge/InjectMain.java
+          fetch "https://paste.rs/y1HZR" app/src/com/doubao/audiobridge/CaptureMain.java
+          fetch "https://paste.rs/RsWWB" app/src/com/doubao/audiobridge/AudioBridgeService.java
+          fetch "https://paste.rs/6Lsd5" app/src/com/doubao/audiobridge/MainActivity.java
           grep -q ShellContext app/src/com/doubao/audiobridge/InjectMain.java
           grep -q 'versionName="2.13"' app/AndroidManifest.xml
           git checkout HEAD~1 -- .github/workflows/build-release.yml

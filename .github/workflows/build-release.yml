@@ -1,4 +1,3 @@
-# Build and publish the signed APK release
 name: Build APK and Release
 
 on:
